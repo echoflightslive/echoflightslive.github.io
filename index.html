@@ -652,6 +652,7 @@ body.flying #map{background:var(--fly-sky,linear-gradient(#5f8fcc,#c9dcf0))}
 .ask-m.ai p{margin:0 0 6px}.ask-m.ai p:last-child{margin:0}
 .ask-m.ai ul{margin:2px 0 6px;padding-left:18px}.ask-m.ai li{margin:1px 0}
 .ask-m.err{color:#ffb38f}
+#partial{position:fixed;left:50%;top:calc(64px + env(safe-area-inset-top));transform:translateX(-50%);z-index:60;background:rgba(20,18,40,.92);color:#fff;border:1px solid var(--rule);border-radius:999px;padding:7px 14px;font:600 12.5px var(--ui);pointer-events:none}#partial[hidden]{display:none}
 .pv-btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}.pv-btns .btn{padding:6px 10px;font-size:10.5px}
 #ask-mic{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid var(--rule);background:transparent;color:var(--ink);display:flex;align-items:center;justify-content:center}
 #ask-mic[hidden]{display:none}#ask-mic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
@@ -867,7 +868,7 @@ body.tl-rec #dock,body.tl-rec .hud-btns,body.tl-rec #ask{visibility:hidden}
   var fit=function(){var s=Math.min(innerWidth/900,innerHeight/620);L.style.setProperty("--ix",String(Math.max(.3,s)));};
   fit();addEventListener("resize",fit);window.__introAt=performance.now();})();
 </script>
-<div id="toast" role="status"></div>
+<div id="toast" role="status"></div><div id="partial" role="status" hidden>Loading the rest of the timetable…</div>
 <div id="auth" hidden><div class="authbox" role="dialog" aria-modal="true" aria-labelledby="auth-h">
   <button type="button" class="x" id="auth-x" aria-label="Close">×</button>
   <div id="auth-out">
@@ -1377,6 +1378,7 @@ function WORKER(){
     new Promise(r=>setTimeout(()=>r(null),2500))]);
   const cachePut=(key,t)=>idb((db,done)=>{const tx=db.transaction("t","readwrite");tx.objectStore("t").put({key,d:t.d,a:t.a,h:t.h},"tables");tx.oncomplete=()=>done(true);tx.onerror=()=>done(false);});
   async function init(m){
+    ready=false;   // a second timetable (the rest, after a first visit's early map) waits like the first
     C=CORE(m.data,m.rw);AIR=m.data.airlines||[];lastScan=0;let key=null,t=null;
     try{key=fp(m.data,m.rw);}catch(_){key=null;}
     m.data.rot=null;   // parsed into C.ROT and fingerprinted: the raw rows (a few hundred MB on a phone) can go
@@ -1410,6 +1412,7 @@ const idb=(()=>{let p=null;const open=()=>p||(p=new Promise((res,rej)=>{try{cons
   r.onupgradeneeded=()=>r.result.createObjectStore("parts");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);}catch(e){rej(e);}}));
   const tx=(mode,fn)=>open().then(db=>new Promise((res,rej)=>{const t=db.transaction("parts",mode),s=t.objectStore("parts");const out=fn(s);t.oncomplete=()=>res(out&&out.result!==undefined?out.result:out);t.onerror=()=>rej(t.error);}));
   return {get:k=>tx("readonly",s=>s.get(k)),put:(k,v)=>tx("readwrite",s=>{s.put(v,k);}),del:k=>tx("readwrite",s=>{s.delete(k);}),
+    putMany:es=>tx("readwrite",s=>{for(const [k,v] of es)s.put(v,k);}),delMany:ks=>tx("readwrite",s=>{for(const k of ks)s.delete(k);}),
     getMany:ks=>open().then(db=>new Promise((res,rej)=>{const t=db.transaction("parts","readonly"),s=t.objectStore("parts"),out=new Array(ks.length);
       ks.forEach((k,i)=>{const r=s.get(k);r.onsuccess=()=>{out[i]=r.result;};});t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);}))};})();
 /* idb.get hands back the request itself when there is no such record: that means "nothing saved" */
@@ -1484,6 +1487,89 @@ async function loadData(note){
     return {D:d,src:"data.json"};
   }
 }
+
+/* ---------- the slim timetable (echo_packs) ----------
+   Supabase also keeps the timetable in a slimmer form for browsers: each airline's routes column by
+   column, airports as numbers and flight and aircraft numbers as differences, with the aircraft list
+   as a piece of its own. About 40% less to download. It's unpacked here into exactly the rows the
+   rest of the page has always used. If anything about it fails, the page loads the old way. */
+let AP3=null;const apS=n=>{if(!AP3){AP3=new Array(17576);for(let i=0;i<17576;i++)AP3[i]=String.fromCharCode(65+Math.floor(i/676),65+Math.floor(i/26)%26,65+i%26);}return AP3[n];};
+function unpackRot(p){
+  if(!p)return [];if(p.r!==undefined)return Array.isArray(p.r)?p.r:[];
+  const c=p.c;if(!c||!c.length||!c[0]||!c[0].length)return [];
+  const n=c[0].length,out=new Array(n),ai=p.a;let fn=0,ac=0;
+  for(let i=0;i<n;i++){fn+=c[2][i];ac+=c[8][i];out[i]=[ai,apS(c[0][i]),apS(c[1][i]),fn,fn+c[3][i],c[4][i],c[5][i],c[6][i],c[7][i],ac,c[9][i]];}
+  for(const x of p.x||[]){const r=out[x[0]];if(r)for(let k=1;k<x.length;k++)r.push(x[k]);}
+  return out;}
+function assembleQ(parts,keys){const rot=[];for(const k of keys)if(k.startsWith("p:")&&parts[k]){const rows=unpackRot(parts[k]);for(let i=0;i<rows.length;i++)rot.push(rows[i]);}
+  return Object.assign({},parts.pbase,{ac:parts.pac||[],rot});}
+/* saves the pieces that came in (kept packed and gzipped, under "q:"), the index after every 25 */
+async function savePiecesQ(keys,gone,have,parts,all){
+  try{const ix0=idbVal(await idb.get("ix2")),ix=ix0&&ix0.h?ix0:{h:{}};ix.keys=all;
+    if(gone.length){for(const k of gone)delete ix.h[k];try{await idb.delMany(gone.map(k=>"q:"+k));}catch(_){}}
+    /* 25 pieces at a time, each batch with the index in one go: far quicker than one write per piece */
+    const ks=keys.filter(k=>parts[k]!=null);
+    for(let i=0;i<ks.length;i+=25){const b=ks.slice(i,i+25),es=[];
+      for(const k of b)es.push(["q:"+k,await zipPart(parts[k])]);
+      for(const k of b)ix.h[k]=have[k];
+      try{await idb.putMany([...es,["ix2",ix]]);}catch(e){for(const k of b)delete ix.h[k];break;}}
+    await idb.put("ix2",ix);
+    /* once the slim copy is complete, the old full-size copy can go */
+    if(all.every(k=>k in ix.h)){try{const o=idbVal(await idb.get("ix"));if(o&&o.h)await idb.delMany(Object.keys(o.h).map(k=>"p:"+k));await idb.delMany(["ix","all"]);}catch(_){}}
+  }catch(_){}}
+/* onPartial(D) is called once, early, on a first visit: the base, the aircraft and the first division's
+   airlines, so the map can show while the rest arrives. The full timetable is what the promise gives. */
+async function loadDataQ(note,onPartial){
+  let have={},parts={},full=false;
+  try{const ix=idbVal(await idb.get("ix2"));
+    if(ix&&ix.h){const ks=Object.keys(ix.h),vals=await idb.getMany(ks.map(k=>"q:"+k));
+      for(let i=0;i<ks.length;i++){if(vals[i]==null)continue;try{parts[ks[i]]=await unzipPart(vals[i]);have[ks[i]]=ix.h[ks[i]];}catch(_){}}
+      full=Array.isArray(ix.keys)&&ix.keys.length>0&&ix.keys.every(k=>k in parts);}}catch(_){have={};parts={};full=false;}
+  const saved=full&&parts.pbase&&parts.pac?{parts:Object.assign({},parts),keys:Object.keys(parts).sort()}:null;
+  let meta;
+  try{meta=await rpc("echo_meta2",{},8000);}catch(e){if(saved)return {D:assembleQ(saved.parts,saved.keys),src:"saved copy"};throw e;}
+  if(!meta||!meta.pbase||!meta.pac)throw new Error("no slim timetable yet");
+  const all=Object.keys(meta).sort(),need=all.filter(k=>have[k]!==meta[k]);
+  if(need.length){
+    const what=need.length<40?`Updating ${need.length} part${need.length===1?"":"s"} of the timetable`:"Downloading the timetable";note(what+"…");
+    const groups=[];for(const k of ["pbase","pac"])if(need.includes(k))groups.push([k]);
+    const rest=need.filter(k=>k.startsWith("p:"));for(let i=0;i<rest.length;i+=8)groups.push(rest.slice(i,i+8));
+    const one=async g=>{for(let t=0;;t++){try{return await rpc("echo_packs_get",{keys:g},60000);}catch(e){if(t>=3)throw e;await new Promise(r=>setTimeout(r,2000*(t+1)));}}};
+    /* a first visit can show the map once the base, the aircraft and the first division are in */
+    const firstVisit=!Object.keys(have).length&&typeof onPartial==="function";let sent=false;
+    const tryPartial=()=>{if(sent||!firstVisit||!parts.pbase||!parts.pac)return;
+      const dv=(parts.pbase.divs||[])[0],upto=dv?dv.first+dv.count:0;if(!upto)return;
+      const ks=[];for(const k of all){if(!k.startsWith("p:"))continue;const a=+k.slice(2);if(a>=upto)break;if(!parts[k]||have[k]!==meta[k])return;ks.push(k);}
+      sent=true;try{onPartial(assembleQ(parts,ks));}catch(_){}};
+    /* each piece is saved as soon as it arrives (one save at a time), so a tab closed early keeps what it got */
+    let next=0,done=0,failed=null,saveQ=Promise.resolve();const got=[];
+    const lane=async()=>{while(next<groups.length&&!failed){const g=groups[next++];
+      try{const o=await one(g);const ks=[];Object.entries(o).forEach(([k,x])=>{parts[k]=x.v;have[k]=x.h;got.push(k);ks.push(k);});
+        saveQ=saveQ.then(()=>savePiecesQ(ks,[],have,parts,all));}catch(e){failed=e;break;}
+      done+=g.length;if(need.length>=40)note(`${what}… ${Math.round(done/need.length*100)}%`);tryPartial();}};
+    await Promise.all([lane(),lane(),lane(),lane()]);
+    if(failed){await saveQ;if(saved)return {D:assembleQ(saved.parts,saved.keys),src:"saved copy"};throw failed;}
+    const gone=Object.keys(parts).filter(k=>!(k in meta));for(const k of gone){delete parts[k];delete have[k];}
+    saveQ.then(()=>savePiecesQ(full?[]:Object.keys(parts).filter(k=>!need.includes(k)),gone,have,parts,all));
+    return {D:assembleQ(parts,all),src:"Supabase"};
+  }
+  const gone=Object.keys(parts).filter(k=>!(k in meta));for(const k of gone){delete parts[k];delete have[k];}
+  if(gone.length||!full)savePiecesQ(full?[]:Object.keys(parts),gone,have,parts,all);
+  return {D:assembleQ(parts,all),src:"Supabase"};
+}
+/* the rest of the timetable has arrived after a first visit showed the map early: everything worked
+   out from the routes is worked out again (the first division's routes keep their numbers, so a plane
+   that's open stays open) */
+let PARTIAL=false;
+function swapData(full){
+  if(!full||!full.rot)return;
+  D=full;indexData();
+  try{C.setWind(WINDC);}catch(_){}for(const j of GJ)try{C.setGround(j);}catch(_){}
+  if(worker){const WD={v:D.v,id:D.id,captured:D.captured,news:D.news,ap:D.ap,tz:D.tz,rot:D.rot,airlines:D.airlines.map(a=>({hidden:!!a.hidden}))};
+    worker.postMessage({data:WD,rw:RWD,now:nowMin(),wind:WINDC});for(const j of GJ)worker.postMessage({ground:j});D.rot=null;}
+  PARTIAL=false;const p=$("partial");if(p)p.hidden=true;
+  TRC.clear();apsDone=false;DLYW.t=0;try{updateCount();}catch(_){}redraw();if(S.view==="home")renderHome();
+  toast("The whole timetable is in");}
 
 let RWD=null,D=null,C=null,AP={},AL=[],ROT=[],MODELS=[],ACL=[],SRC="";
 /* Echo divisions: airlines are numbered division by division (Kyra first) */
@@ -2280,8 +2366,12 @@ function renderAirport(code){
   if(!S.sel&&!renderAirport.keep)focusOn([a.la,a.lo],Math.max(ZL(),6));
 }
 let REG={};
+/* a registration's rotations: one number when it has just one (most do), a list otherwise; this keeps
+   memory down on phones (a list per aircraft was ~190,000 small arrays) */
+const regIds=k=>{const x=REG[k];return x===undefined?[]:typeof x==="number"?[x]:x;};
+const hasReg=k=>typeof REG[k]==="number"||Array.isArray(REG[k]);
 function renderReg(reg){
-  const ids=REG[reg.toUpperCase()]||[];S.view="reg";const now=nowMin();
+  const ids=regIds(reg.toUpperCase());S.view="reg";const now=nowMin();
   if(!ids.length){body.innerHTML=`<button type="button" class="back" id="bk">‹ All airlines</button><div class="empty">No Echo aircraft is registered ${esc(reg)}, or it has no routes.</div>`;$("bk").onclick=()=>go("#/");return;}
   const ac=ACL[ROT[ids[0]].ac],legs=dayLegs(reg);
   body.innerHTML=`<button type="button" class="back" id="bk">‹ All airlines</button>
@@ -2292,13 +2382,20 @@ function renderReg(reg){
 }
 
 /* ---------- search ---------- */
-let FN={};
+/* flight numbers: FN maps a number to its rotations (packed as rotation*4+leg, one number when
+   there's only one), FNCS the codeshare numbers by "CODE#number". Packed so phones aren't holding
+   ~700,000 little arrays just for search. */
+let FN=new Map(),FNCS=new Map();
+const fnAdd=(m,k,v)=>{const x=m.get(k);if(x===undefined)m.set(k,v);else if(typeof x==="number")m.set(k,[x,v]);else x.push(v);};
+const fnEach=(x,f)=>{if(x==null)return;if(typeof x==="number")f(x);else for(const v of x)f(v);};
 function results(q){
   q=q.trim();if(!q)return null;const Q=q.toUpperCase().replace(/\s+/g,""),out=[],now=nowMin();
   const m=Q.match(/^([A-Z0-9]{2})(\d{1,5})$/)||Q.match(/^()(\d{1,5})$/);
   if(m){
     const hits=[];
-    for(const [key,list] of Object.entries(FN)){if(m[1]&&!key.startsWith(m[1]+"#"))continue;if(key.split("#")[1]!==m[2])continue;hits.push(...list);}
+    const num=+m[2],put=v=>hits.push([v>>2,v&3]);
+    if(String(num)===m[2])fnEach(FN.get(num),v=>{if(!m[1]||AL[ROT[v>>2].ai].code===m[1])put(v);});
+    if(m[1])fnEach(FNCS.get(m[1]+"#"+m[2]),put);else for(const [k,x] of FNCS)if(k.slice(k.indexOf("#")+1)===m[2])fnEach(x,put);
     const seen=new Set();
     hits.slice(0,60).forEach(([ri,seq])=>{if(AL[ROT[ri].ai].hidden)return;const ls=C.legsAround(ROT[ri],now-60,now+2880).filter(l=>l.seq===seq);
       const l=ls.find(x=>x.t<=now&&now<x.t+x.dur)||ls.find(x=>x.t>now)||ls[0];if(l&&!seen.has(l.key)){seen.add(l.key);out.push({leg:l});}});
@@ -2338,7 +2435,7 @@ function renderSearch(q){
     if(x.ap){const a=AP[x.ap];return `<li><button type="button" class="row two" data-go="#/airport/${x.ap}"><span class="fn">${x.ap}</span><span class="nm">${esc(a.city||a.name)}<span class="sub" style="display:inline;margin-left:6px">${esc(a.name)}</span></span><span class="st">airport</span></button></li>`;}
     if(x.al!=null)return `<li><button type="button" class="row" data-go="#/airline/${x.al}">${swatch(x.al)}<span class="nm">${esc(AL[x.al].name)}<span>${esc(AL[x.al].code)}</span></span><span class="st">airline</span></button></li>`;
     if(x.type!=null)return `<li><button type="button" class="row two" data-type="${x.type}"><span class="fn">${esc(ICAO[MODELS[x.type]]||"")}</span><span><span class="nm">${esc(MODELS[x.type])}</span><span class="sub">${fmtN(x.up)} in the air · ${fmtN(x.tot)} in Echo fleets</span></span><span class="st">aircraft type</span></button></li>`;
-    const r0=ROT[REG[x.reg][0]],ac=ACL[r0.ac];return `<li><button type="button" class="row two" data-go="#/reg/${encodeURIComponent(x.reg)}"><span class="fn">${esc(x.reg)}</span><span class="sub">${esc(MODELS[ac[0]])} · ${esc(AL[r0.ai].name)}</span><span class="st">aircraft</span></button></li>`;
+    const r0=ROT[regIds(x.reg)[0]],ac=ACL[r0.ac];return `<li><button type="button" class="row two" data-go="#/reg/${encodeURIComponent(x.reg)}"><span class="fn">${esc(x.reg)}</span><span class="sub">${esc(MODELS[ac[0]])} · ${esc(AL[r0.ai].name)}</span><span class="st">aircraft</span></button></li>`;
   }).join("")}</ul>`:`<div class="empty">Nothing matches “${esc(q)}”. Try a flight number like CX731, an aircraft type like A380 or 787, a registration, an airport code or an airline name.</div>`;
   bindLegs(legs);body.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{$("q").value="";go(b.dataset.go);});
   /* picking a type shows only those planes on the map, then its page */
@@ -2368,7 +2465,7 @@ function route(){
   if(p[0]!=="tv")closeTV();
   if(S.d3&&p[0]!=="flight")flat3D(true);
   /* a plane's day is drawn while its registration page is open */
-  {const want=p[0]==="reg"&&REG[(p[1]||"").toUpperCase()]?(p[1]||"").toUpperCase():null;if(want!==S.day){S.day=want;redraw();if(want)fitDay(want);}}
+  {const want=p[0]==="reg"&&hasReg((p[1]||"").toUpperCase())?(p[1]||"").toUpperCase():null;if(want!==S.day){S.day=want;redraw();if(want)fitDay(want);}}
   if(location.hash!==route.counted){route.counted=location.hash;
     if(p[0]==="airline"&&AL[+p[1]])hit("airline",AL[+p[1]].name);else if(p[0]==="airport"&&p[1])hit("airport",p[1].toUpperCase());
     else if(p[0]==="reg"&&p[1])hit("reg",p[1].toUpperCase());else if(p[0]==="type"&&MODELS[+p[1]])hit("type",MODELS[+p[1]]);}
@@ -2422,7 +2519,7 @@ function sunAt(ms){
   return {lat:dec,lon:mod(-15*(h-12)-eqt+180,360)-180};
 }
 /* real airport layouts (OpenStreetMap), fetched for the airports you zoom in on */
-let GIDX=null,GIDXP=null,GNB=48;const GPEND=[];const GLOAD=new Map();
+let GIDX=null,GIDXP=null,GNB=48;const GPEND=[];const GLOAD=new Map();const GJ=[];   // GJ: every ground file loaded, so it can be handed over again
 /* live wind from Open-Meteo: the busiest 100 airports when the page opens, and any airport you
    zoom into or open. Kept for an hour in this browser so a reload doesn't ask again. */
 const WINDC={};
@@ -2460,7 +2557,7 @@ function wantGround(codes){
   if(!GIDX){GPEND.push(...codes);if(!GIDXP)GIDXP=fetch("ground/index.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).then(j=>{GIDX=new Set(j?j.ap:[]);GNB=(j&&j.nb)||48;feedGround();const q=GPEND.splice(0);if(q.length)wantGround(q);}).catch(()=>{GIDX=new Set();});return;}
   for(const c of codes){if(!GIDX.has(c))continue;const b=C.hashStr(c)%GNB;if(GLOAD.has(b))continue;
     GLOAD.set(b,fetch(`ground/g${String(b).padStart(2,"0")}.json`).then(r=>r.ok?r.json():null).then(j=>{if(!j)return;
-      C.setGround(j);if(worker)worker.postMessage({ground:j});TRC.clear();feedGround();sendNow();redraw();
+      GJ.push(j);C.setGround(j);if(worker)worker.postMessage({ground:j});TRC.clear();feedGround();sendNow();redraw();
       if(S.view==="airport"&&$("apl")){const t=document.querySelector("[data-t][aria-pressed=true]");if(t)t.click();}}).catch(()=>{}));}   // gate names on the open board
 }
 /* aircraft parked between flights, as a count at each airport */
@@ -2638,7 +2735,9 @@ const askErr=e=>({signin:"Sign in again to use Ask Echo.",not_allowed:"Sign in t
 function askTrim(){while(ASK.msgs.length>2&&(ASK.msgs.length>36||JSON.stringify(ASK.msgs).length>90000)){
   let k=1;while(k<ASK.msgs.length&&!(ASK.msgs[k].role==="user"&&typeof ASK.msgs[k].content==="string"))k++;if(k>=ASK.msgs.length)break;ASK.msgs=ASK.msgs.slice(k);}}
 async function askSend(text){
-  text=String(text||"").trim();if(ASK.busy||!text||!D)return;ASK.busy=true;$("ask-go").disabled=true;
+  text=String(text||"").trim();if(ASK.busy||!text||!D)return;
+  if(PARTIAL){askAdd("me",text);askAdd("ai err","Still loading the rest of the timetable. Ask again in a few seconds.");return;}
+  ASK.busy=true;$("ask-go").disabled=true;
   askAdd("me",text);const keep=ASK.msgs.length;ASK.msgs.push({role:"user",content:text});const w=askWait();
   try{
     for(let round=0;;round++){
@@ -2692,7 +2791,7 @@ const wxText=c=>{const w=WINDC[c];if(!w)return null;const k=w[3],cond=k==null?""
 const ASKT={
   search({query}){const r=results(String(query||""))||[];
     return {results:r.slice(0,12).map(x=>x.leg?{flight:legOut(x.leg)}:x.ap?{airport:apOut(linkAp(x.ap))}:x.al!=null?{airline:alShort(x.al)}
-      :x.reg?(()=>{const ri=(REG[x.reg]||[])[0];ASK.links.set(x.reg,"#/reg/"+encodeURIComponent(x.reg));return {aircraft:x.reg,type:ri!=null?acName(ROT[ri].ac):"",airline:ri!=null?AL[ROT[ri].ai].name:""};})()
+      :x.reg?(()=>{const ri=regIds(x.reg)[0];ASK.links.set(x.reg,"#/reg/"+encodeURIComponent(x.reg));return {aircraft:x.reg,type:ri!=null?acName(ROT[ri].ac):"",airline:ri!=null?AL[ROT[ri].ai].name:""};})()
       :x.type!=null?{aircraft_type:MODELS[x.type],in_air_now:x.up,in_fleets:x.tot}:null).filter(Boolean)};},
   flight({number}){const q=String(number||"").toUpperCase().replace(/\s+/g,"");const ls=(results(q)||[]).filter(x=>x.leg).map(x=>x.leg);
     return ls.length?{flights:ls.slice(0,5).map(legOut),...(ls.length>5?{more:ls.length-5}:{})}:{found:false,note:`No Echo flight ${q} runs in the next two days.`};},
@@ -2724,9 +2823,9 @@ const ASKT={
     return {total:out.length,flights:out.slice(0,25).map(o=>{const l=o.l,r=ROT[o.x.ri],fn=AL[r.ai].code+l.fn;ASK.links.set(fn,`#/flight/${encodeURIComponent(fn)}/${r.i}`);
       return {flight:fn,airline:AL[r.ai].name,departs:localTime(a,l.t)+" local",arrives:localTime(b,l.t+l.dur)+dayTag(b,l.t+l.dur,a,l.t)+" local",duration:dur(l.dur),aircraft:acName(r.ac),runs:weekdaysOf(r,o.x.seq)};})};},
   aircraft({registration}){let g=String(registration||"").toUpperCase().trim();
-    if(!REG[g]){const n=g.replace(/-/g,""),k=Object.keys(REG).find(x=>x.replace(/-/g,"")===n);if(k)g=k;}
-    if(!REG[g])return {found:false,note:`No Echo aircraft registered ${g} has a route.`};
-    ASK.links.set(g,"#/reg/"+encodeURIComponent(g));const r=ROT[REG[g][0]],ac=ACL[r.ac];
+    if(!hasReg(g)){const n=g.replace(/-/g,""),k=Object.keys(REG).find(x=>x.replace(/-/g,"")===n);if(k)g=k;}
+    if(!hasReg(g))return {found:false,note:`No Echo aircraft registered ${g} has a route.`};
+    ASK.links.set(g,"#/reg/"+encodeURIComponent(g));const r=ROT[regIds(g)[0]],ac=ACL[r.ac];
     return {registration:g,type:MODELS[ac[0]],airline:AL[r.ai].name,base:ac[2]&&ac[2]!=="EMPTY"?apOut(linkAp(ac[2])):"none set",
       flights_last_12h_and_next_day:dayLegs(g).slice(0,14).map(legOut)};},
   divisions(){const {c}=counts();return {captured:D.captured,divisions:DIVS().map(d=>{let ac=0,up=0,fl=0,rt=0,lead=null;
@@ -2751,7 +2850,7 @@ const ASKT={
     if(kind==="flight"){const l=((results(s)||[]).find(x=>x.leg)||{}).leg;if(!l)return {shown:false};openLeg(l);return {shown:true};}
     if(kind==="airport"){const c=s.toUpperCase();if(!AP[c])return {shown:false};go("#/airport/"+c);return {shown:true};}
     if(kind==="airline"){const m=alFind(s);if(!m.length)return {shown:false};go("#/airline/"+m[0]);return {shown:true};}
-    if(kind==="aircraft"){const g=s.toUpperCase();if(!REG[g])return {shown:false};go("#/reg/"+encodeURIComponent(g));return {shown:true};}
+    if(kind==="aircraft"){const g=s.toUpperCase();if(!hasReg(g))return {shown:false};go("#/reg/"+encodeURIComponent(g));return {shown:true};}
     if(kind==="between"){go(`#/between/${s.toUpperCase()}/${String(to||"").toUpperCase()}`);return {shown:true};}
     if(kind==="division"){const d=askDiv(s);if(!d)return {shown:false};go("#/");setTimeout(()=>{setDiv(d.code);if(S.view==="home")renderHome();},60);return {shown:true};}
     return {shown:false};},
@@ -3692,7 +3791,7 @@ function hourChart(code,dep){
 /* ---------- a plane's day on the map ---------- */
 function gcLine(a,b,n){const g=C.gcSetup(a,b),pts=[];let prev=null;
   for(let i=0;i<=n;i++){let [la,lo]=C.gcAt(g,i/n);if(prev!=null){while(lo-prev>180)lo-=360;while(lo-prev<-180)lo+=360;}prev=lo;pts.push([lo,la]);}return pts;}
-function dayLegs(reg){const ids=REG[String(reg).toUpperCase()]||[],now=nowMin(),seen=new Set(),legs=[];
+function dayLegs(reg){const ids=regIds(String(reg).toUpperCase()),now=nowMin(),seen=new Set(),legs=[];
   ids.forEach(i=>C.legsAround(ROT[i],now-720,now+1440).forEach(l=>{if(!seen.has(l.key)){seen.add(l.key);legs.push(l);}}));return legs.sort((x,y)=>x.t-y.t);}
 let dayShown="";
 function feedDay(){
@@ -4315,24 +4414,21 @@ function pulse(){
   worker.postMessage({now:nowMin()});
 }
 function sendNow(){if(worker)worker.postMessage({now:nowMin()});}
-async function start(){
-  const note=t=>{const l=$("loadtxt");if(l)l.textContent=t;};
-  let got;
-  const rwP=fetch("runways.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).catch(()=>null);   // without it planes simply take off from the airport's point
-  try{got=await loadData(note);}
-  catch(e){note("The timetables didn't load. Check your connection and reload the page.");$("count").textContent="Timetables not loaded.";return;}
-  RWD=await rwP;D=got.D;SRC=got.src;C=CORE(D,RWD);AP=C.AP;ROT=C.ROT;MODELS=D.models;ACL=D.ac;
+/* everything worked out from the routes: run when the timetable loads, and again if a first visit
+   showed the map early and the rest has now arrived */
+function indexData(){
+  C=CORE(D,RWD);AP=C.AP;ROT=C.ROT;MODELS=D.models;ACL=D.ac;
   AL=D.airlines.map(a=>Object.assign(a,{mc:mapColor(a.color)}));
   AL.forEach(a=>a.hubs.forEach(h=>{if(AP[h])AP[h].hub=true;}));
-  migrateFav();
+  APROT={};FN=new Map();FNCS=new Map();REG={};ACAI=[];
   const used=new Set();
   ROT.forEach(r=>{
     [r.A,r.B,r.C].forEach(c=>{if(c){(APROT[c]=APROT[c]||[]).push(r.i);used.add(c);}});
-    const code=AL[r.ai].code,add=(fn,seq)=>{if(fn==null)return;const k=code+"#"+fn;(FN[k]=FN[k]||[]).push([r.i,seq]);};
+    const add=(fn,seq)=>{if(fn==null)return;fnAdd(FN,+fn,r.i*4+seq);};
     add(r.fn,0);add(r.ifn!=null?r.ifn:r.fn+1,3);if(r.C){add(r.cfn,1);add(r.cifn!=null?r.cifn:r.cfn+1,2);}
     (r.cs||[]).forEach(x=>{const m=x.match(/^([A-Z0-9]{2})(\d+)\/(\d+)$/);if(!m)return;
-      (FN[m[1]+"#"+m[2]]=FN[m[1]+"#"+m[2]]||[]).push([r.i,0]);(FN[m[1]+"#"+m[3]]=FN[m[1]+"#"+m[3]]||[]).push([r.i,3]);});
-    const reg=acReg(r.ac);if(reg){const k=reg.toUpperCase();(REG[k]=REG[k]||[]).push(r.i);}
+      fnAdd(FNCS,m[1]+"#"+m[2],r.i*4);fnAdd(FNCS,m[1]+"#"+m[3],r.i*4+3);});
+    const reg=acReg(r.ac);if(reg){const k=reg.toUpperCase(),x=REG[k];if(x===undefined)REG[k]=r.i;else if(typeof x==="number")REG[k]=[x,r.i];else x.push(r.i);}
   });
   for(const k in APROT)APROT[k]=[...new Set(APROT[k])];
   ROT.forEach(r=>{if(r.ac>=0)ACAI[r.ac]=r.ai;});
@@ -4342,6 +4438,25 @@ async function start(){
    const one=new Set(ds.map(d=>d.captured||D.captured)).size===1;
    $("foot").textContent=`${one?`All ${ds.length} divisions captured ${fd(ds[0].captured||D.captured)}`:ds.map(d=>`${d.name} captured ${fd(d.captured||D.captured)}`).join(", ")}; loaded from ${SRC}. Positions are worked out from the schedule.${miss.length?` No flights in the capture: ${miss.join(", ")}.`:""}`;
   }
+}
+async function start(){
+  const note=t=>{if(PARTIAL&&window.__noteRest){window.__noteRest(t);return;}const l=$("loadtxt");if(l)l.textContent=t;};
+  let got;
+  const rwP=fetch("runways.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).catch(()=>null);   // without it planes simply take off from the airport's point
+  let restP=null;
+  try{
+    /* the slim timetable first; on a first visit the map can show once the first division is in */
+    let early=null;const earlyP=new Promise(r=>{early=r;});
+    restP=loadDataQ(note,d=>early({D:d,src:"Supabase",partial:true}));
+    got=await Promise.race([restP,earlyP]);
+    if(!got.partial)restP=null;
+  }catch(e){
+    console.info("[Echo Live] slim timetable:",e&&e.message);restP=null;
+    try{got=await loadData(note);}
+    catch(e2){note("The timetables didn't load. Check your connection and reload the page.");$("count").textContent="Timetables not loaded.";return;}}
+  RWD=await rwP;D=got.D;SRC=got.src;
+  indexData();
+  migrateFav();
   await loadSite();applyOverrides();paintAnn();
   if(EMBED)setupEmbed();else hitOnce("visit","");
   resize();note("Placing the planes…");
@@ -4352,13 +4467,20 @@ async function start(){
     let w0={};try{w0=await firstWind();}catch(_){w0={};}
     for(const c in w0)if(!AP[c])delete w0[c];
     if(Object.keys(w0).length){Object.assign(WINDC,w0);C.setWind(w0);}
-    worker.postMessage({data:D,rw:RWD,now:nowMin(),wind:w0});setTimeout(startWind,0);
+    /* the worker only needs the airports, time zones, routes and which airlines are hidden: not the
+       aircraft list (~190,000 rows), liveries or fleets, which it would otherwise copy and keep */
+    const WD={v:D.v,id:D.id,captured:D.captured,news:D.news,ap:D.ap,tz:D.tz,rot:D.rot,airlines:D.airlines.map(a=>({hidden:!!a.hidden}))};
+    worker.postMessage({data:WD,rw:RWD,now:nowMin(),wind:w0});setTimeout(startWind,0);
     D.rot=null;   // the worker has its own copy and the page keeps the parsed routes (C.ROT): the raw rows aren't needed here any more
   }catch(e){
     /* no workers (very old browsers): do the same work here */
     const ctx=new Function("postMessage","CORE","mod","DISQ",`let onmessage;(${WORKER.toString().replace(/^function WORKER\(\)\{/,"").replace(/\}$/,"")});return m=>onmessage({data:m});`);
     const send=ctx(m=>onPositions(m),CORE,mod,DISQ);worker={postMessage:send};send({data:D,rw:RWD,now:nowMin()});setTimeout(startWind,0);
   }
+  if(restP){PARTIAL=true;const p=$("partial");if(p)p.hidden=false;
+    const note2=t=>{const e=$("partial");if(e)e.textContent=t.replace(/^Downloading the timetable/,"Loading the rest of the timetable");};
+    restP.then(r=>{if(r&&r.D&&!r.partial)swapData(r.D);}).catch(()=>{const e=$("partial");if(e)e.textContent="Part of the timetable didn't load. Reload to try again.";});
+    window.__noteRest=note2;}
   loadUsual();setInterval(loadUsual,6*36e5);
   setInterval(pulse,4000);setInterval(disMap,30000);setTimeout(disMap,8000);
   setTimebar(tbOpen);setInterval(timeLabel,10000);
