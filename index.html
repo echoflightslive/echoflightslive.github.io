@@ -781,7 +781,7 @@ body.tl-rec #dock,body.tl-rec .hud-btns,body.tl-rec #ask{visibility:hidden}
     <div class="un">Altitude <div class="seg" role="group" aria-label="Altitude in"><button type="button" data-un="a" data-v="ft">ft</button><button type="button" data-un="a" data-v="m">m</button></div></div>
     <div class="un">Speed <div class="seg" role="group" aria-label="Speed in"><button type="button" data-un="s" data-v="kts">kts</button><button type="button" data-un="s" data-v="kmh">km/h</button><button type="button" data-un="s" data-v="mph">mph</button></div></div>
     <div id="ly3d" hidden>
-      <p class="ly-h" style="margin-top:8px">3D map <small class="ly-adm">admins</small></p>
+      <p class="ly-h" style="margin-top:8px">3D map</p>
       <label class="ly"><input type="checkbox" data-t3="ter"> Mountains <small>terrain</small></label>
       <label class="ly"><input type="checkbox" data-t3="bld"> 3D buildings <small>zoomed into a city</small></label>
       <label class="ly"><input type="checkbox" data-t3="pl"> 3D planes <small>zoomed in, and in fly mode</small></label>
@@ -839,7 +839,7 @@ body.tl-rec #dock,body.tl-rec .hud-btns,body.tl-rec #ask{visibility:hidden}
 </div>
 <div id="tip"></div>
 <section id="ask" hidden aria-label="Ask Echo">
-  <header class="ask-h" id="ask-h"><div><span class="ask-t">Ask<em>Echo</em></span><span class="ask-tag">Beta</span></div>
+  <header class="ask-h" id="ask-h"><div><span class="ask-t">Ask<em>Echo</em></span></div>
     <div class="ask-hb"><button type="button" class="link" id="ask-new">New chat</button><button type="button" id="ask-x" aria-label="Close Ask Echo">×</button></div></header>
   <div id="ask-log" aria-live="polite"></div>
   <form id="ask-f"><textarea id="ask-q" rows="1" placeholder="Ask about a flight, airport or airline" aria-label="Your question" maxlength="1500"></textarea><button type="button" id="ask-mic" hidden aria-pressed="false" aria-label="Ask out loud"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button><button class="btn prim" id="ask-go">Ask</button></form>
@@ -2676,7 +2676,8 @@ const askModelName=m=>{m=String(m||"");for(const k in ASKMODELS)if(m===k)return 
   const g=m.match(/^gemini-([\d.]+)-flash(-lite)?/);if(g)return `Gemini ${g[1]} Flash${g[2]?"-Lite":""}`;if(/haiku/i.test(m))return "Claude Haiku";return m;};
 async function checkAsk(){
   let ok=false;if(ACC.c&&ACC.u&&!EMBED){try{const {data}=await ACC.c.rpc("echo_can_ask");ok=data===true;}catch(_){}}
-  ASK.on=ok;const b=document.querySelector('#dock [data-dk="ask"]');if(b)b.hidden=!ok;if(!ok&&ASK.open)askShow(false);}
+  const was=ASK.on;ASK.on=ok;const b=document.querySelector('#dock [data-dk="ask"]');if(b)b.hidden=!!EMBED;
+  if(ASK.open&&was!==ok){$("ask-log").innerHTML="";askHello();}}
 function askTop(){document.documentElement.style.setProperty("--ask-top",(TOPH()+8)+"px");}
 function askShow(on){
   ASK.open=on;const el=$("ask");el.hidden=!on;el.classList.remove("mini");
@@ -2685,6 +2686,9 @@ function askShow(on){
 /* on a phone, showing something on the map tucks the chat into a bar at the top */
 function askMini(){if(narrow()&&ASK.open){askTop();$("ask").classList.add("mini");}}
 function askHello(){
+  $("ask-f").hidden=!ASK.on;
+  if(!ASK.on){$("ask-log").innerHTML=`<div class="ask-hi"><p>Ask about any Echo flight, airport, airline or division, live or on the timetable. Ask Echo is free for everyone with an Echo Live account.</p><div class="ask-try"><button type="button" id="ask-in">Sign in to use Ask Echo</button></div></div>`;
+    $("ask-in").onclick=()=>$("acct").click();return;}
   const L=delayList(),bad=L.length?L[0].c:null;
   const tries=["Which airports are most disrupted right now?","Compare the ten divisions",bad?`What's going on at ${bad}?`:"What's the busiest airport this week?"];
   $("ask-log").innerHTML=`<div class="ask-hi"><p>Ask about any Echo flight, airport, airline or division, live or on the timetable.</p><div class="ask-try">${tries.map(t=>`<button type="button">${esc(t)}</button>`).join("")}</div></div>`;
@@ -2882,7 +2886,7 @@ const ASKT={
       T3L={terrain:"ter",buildings_3d:"bld",planes_3d:"pl",satellite:"sat"};
     if(LY[layer]){const b=document.querySelector(`#layers [data-ly="${LY[layer]}"]`);if(!b)return {done:false};
       if(b.checked!==want){b.checked=want;b.onchange();}return {done:true,layer,on:want};}
-    if(T3L[layer]){if(!ACC.admin)return {done:false,note:"The 3D map is only for Echo Live admins for now."};
+    if(T3L[layer]){
       const b=document.querySelector(`[data-t3="${T3L[layer]}"]`);if(!b)return {done:false};
       if(b.checked!==want){b.checked=want;b.onchange();}return {done:true,layer,on:want};}
     return {done:false,note:"There's no such layer."};},
@@ -2999,7 +3003,7 @@ function savePic(caption,name){
   M.triggerRepaint();}
 $("cam-tour").onchange=()=>{CAM.next=performance.now()+75000;};
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&CAM.on)camStop();});setTimeout(dockSync,600);
-/* ---------- 3D map (admins only for now) ----------
+/* ---------- 3D map (everyone since 9 December; admins only before) ----------
    Four switches under Map layers: mountains (free elevation tiles from the AWS open data registry, as terrain
    plus soft shading), 3D buildings (OpenFreeMap's OpenStreetMap tiles, which carry building heights), 3D planes
    (three.js models in each airline's colours) and satellite ground (Esri World Imagery, sharp to airport level). Kept in this
@@ -3009,7 +3013,7 @@ const T3K="echo_3d";
 var T3={ter:false,bld:false,pl:false,sat:false};
 try{Object.assign(T3,JSON.parse(localStorage.getItem(T3K)||"{}"));}catch(_){}
 var T3ON=null,T3NAV=null;
-const t3eff=()=>{const a=!!(ACC.admin&&!EMBED);return {ter:a&&!!T3.ter,bld:a&&!!T3.bld,pl:a&&!!T3.pl,sat:a&&!!T3.sat};};
+const t3eff=()=>{const a=!EMBED;return {ter:a&&!!T3.ter,bld:a&&!!T3.bld,pl:a&&!!T3.pl,sat:a&&!!T3.sat};};
 function t3before(){for(const id of ["apron","rwy-glow","night"])if(M.getLayer(id))return id;return undefined;}
 function apply3D(){
   if(!MREADY)return;const E=t3eff(),any=E.ter||E.bld||E.pl||E.sat,k=JSON.stringify(E);
@@ -3055,13 +3059,13 @@ function t3terr(){
   const want=t3eff().ter&&M.getZoom()>=7.5,has=!!(M.getTerrain&&M.getTerrain());if(want===has)return;
   try{if(want){M.setProjection({type:"mercator"});M.setTerrain({source:"dem",exaggeration:1});}else{M.setTerrain(null);M.setProjection({type:"globe"});}}catch(e){console.warn("3D map",e);}}
 M.on("zoomend",t3terr);
-function syncT3UI(){const box=$("ly3d");if(!box)return;box.hidden=!(ACC.admin&&!EMBED);box.querySelectorAll("[data-t3]").forEach(b=>b.checked=!!T3[b.dataset.t3]);}
+function syncT3UI(){const box=$("ly3d");if(!box)return;box.hidden=!!EMBED;box.querySelectorAll("[data-t3]").forEach(b=>b.checked=!!T3[b.dataset.t3]);}
 if($("pv-pulse"))$("pv-pulse").onchange=e=>pulseSet(e.target.checked);
 document.querySelectorAll("[data-pv]").forEach(b=>b.onclick=()=>{$("layers").hidden=true;dockSync();go(b.dataset.pv);});
 document.querySelectorAll("[data-t3]").forEach(b=>b.onchange=()=>{T3[b.dataset.t3]=b.checked;try{localStorage.setItem(T3K,JSON.stringify(T3));}catch(_){}apply3D();});
 /* the height of the ground under a point, in feet (0 where there's no terrain or it hasn't loaded) */
 function groundFt(lo,la){if(!MREADY||!(M.getTerrain&&M.getTerrain()))return 0;try{const e=M.queryTerrainElevation([lo,la]);return e>0?e/.3048:0;}catch(_){return 0;}}
-/* ---------- 3D planes (part of the 3D map, admins only) ----------
+/* ---------- 3D planes (part of the 3D map) ----------
    Zoomed in (globe zoom 8.5 and closer), the nearest planes are drawn as small 3D airliners at their
    height and heading, in their airline's colours: fuselage, tail, a stripe in the accent colour, and a
    disc on the tail in the logo colour. They're drawn bigger than life so they can be seen, like the icons.
