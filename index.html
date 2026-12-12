@@ -724,6 +724,33 @@ body.tl-rec #dock,body.tl-rec .hud-btns,body.tl-rec #ask{visibility:hidden}
 .inst{display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:9px 10px;border-radius:9px;background:var(--card);border:1px solid var(--rule)}
 .inst img{border-radius:8px;flex:none}.inst span{display:flex;flex-direction:column;min-width:0;flex:1}.inst small{color:var(--muted);font-size:12.5px}
 .inst .btn{flex:none}.inst .x{flex:none;background:none;border:0;color:var(--muted);font-size:20px;line-height:1;padding:2px 4px}
+/* start options: picked before the timetable loads (first visit, or from Settings) */
+#sopt{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;padding:14px;background:rgba(6,5,7,.72)}
+#sopt[hidden]{display:none}
+.so-box{width:100%;max-width:470px;max-height:calc(100% - 8px);overflow:auto;background:var(--paper);border:1px solid var(--rule);border-radius:10px;padding:20px 20px 16px;color:var(--ink);box-shadow:0 18px 40px rgba(0,0,0,.5)}
+.so-box h2{margin:0;font:400 30px/1 var(--display);letter-spacing:.01em;text-transform:uppercase}
+.so-box h2 em{font:italic 400 28px/1 var(--serif);text-transform:none;color:var(--kyra);letter-spacing:0}
+.so-box .so-sub{margin:6px 0 14px;color:var(--muted);font-size:14px}
+.so-h{margin:14px 0 6px;font:700 11px/1.2 var(--ui);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;align-items:baseline}
+.so-h button{background:none;border:0;padding:0;color:var(--kyra);font:600 12px var(--ui);letter-spacing:0;text-transform:none;margin-left:10px}
+.so-divs{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.so-divs label{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--card);font-size:14px;cursor:pointer}
+.so-divs label:has(input:checked){border-color:#4a4552}
+.so-divs input{accent-color:#c4a1ff;margin:0}
+.so-divs i{width:9px;height:9px;border-radius:2px;flex:none}
+.so-divs small{margin-left:auto;color:var(--muted);font-size:12px}
+.so-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.so-seg button{border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:6px;padding:8px 6px;font:600 13.5px var(--ui);text-align:left}
+.so-seg button small{display:block;font-weight:400;font-size:12px;color:var(--muted);margin-top:2px}
+.so-seg button[aria-pressed="true"]{border-color:var(--kyra);box-shadow:inset 0 0 0 1px var(--kyra)}
+.so-why{margin:6px 0 0;font-size:12.5px;color:var(--muted)}
+.so-rem{display:flex;gap:8px;align-items:center;margin:14px 0 0;font-size:13.5px;color:var(--muted)}
+.so-rem input{accent-color:#c4a1ff;margin:0}
+.so-go{display:block;width:100%;margin-top:14px;border:0;border-radius:999px;background:var(--cream);color:var(--on-accent);padding:12px;font:700 12.5px var(--ui);letter-spacing:.1em;text-transform:uppercase}
+.so-go:disabled{opacity:.45}
+.so-note{margin:10px 0 0;font-size:12px;color:var(--muted);text-align:center}
+.ly-opt{font-size:13px;color:var(--muted);margin:2px 0 6px}
+@media (max-width:420px){.so-divs{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -795,7 +822,10 @@ body.tl-rec #dock,body.tl-rec .hud-btns,body.tl-rec #ask{visibility:hidden}
         <button type="button" class="btn" data-pv="#/timelapse">Time-lapse</button><button type="button" class="btn" data-pv="#/passport">Passport</button><button type="button" class="btn" data-pv="#/sky">Sky view</button></div>
       <p class="ly-note">Talk to the tower: the microphone in Ask Echo.</p>
     </div>
-    <p class="ly-h" style="margin-top:8px">Text size</p>
+    <p class="ly-h" style="margin-top:8px">Start options</p>
+    <p class="ly-opt" id="ly-opt"></p>
+    <button type="button" class="btn" id="ly-opt-b">Change start options</button>
+    <p class="ly-h" style="margin-top:12px">Text size</p>
     <div class="seg" role="group" aria-label="Text size"><button type="button" data-ts="s">Small</button><button type="button" data-ts="n">Normal</button><button type="button" data-ts="l">Large</button><button type="button" data-ts="x">Larger</button></div>
   </div>
   <div id="pop" hidden></div>
@@ -1529,17 +1559,23 @@ async function loadDataQ(note,onPartial){
   let meta;
   try{meta=await rpc("echo_meta2",{},8000);}catch(e){if(saved)return {D:assembleQ(saved.parts,saved.keys),src:"saved copy"};throw e;}
   if(!meta||!meta.pbase||!meta.pac)throw new Error("no slim timetable yet");
-  const all=Object.keys(meta).sort(),need=all.filter(k=>have[k]!==meta[k]);
+  const all=Object.keys(meta).sort();let need=all.filter(k=>have[k]!==meta[k]),use=all;
+  const one=async g=>{for(let t=0;;t++){try{return await rpc("echo_packs_get",{keys:g},60000);}catch(e){if(t>=3)throw e;await new Promise(r=>setTimeout(r,2000*(t+1)));}}};
+  /* only the divisions picked on the start screen: the base comes first so their airlines are known */
+  let ok=null;
+  if(LOADDIVS){
+    if(need.includes("pbase")||!parts.pbase){try{const o=await one(["pbase"]);for(const [k,x] of Object.entries(o)){parts[k]=x.v;have[k]=x.h;}need=need.filter(k=>k!=="pbase");}catch(e){if(saved)return {D:assembleQ(saved.parts,saved.keys),src:"saved copy"};throw e;}}
+    ok=new Set();for(const d of (parts.pbase&&parts.pbase.divs)||[])if(LOADDIVS.has(d.code))for(let i=d.first;i<d.first+d.count;i++)ok.add(i);
+    if(ok.size){const keep=k=>!k.startsWith("p:")||ok.has(+k.slice(2));need=need.filter(keep);use=all.filter(keep);}else ok=null;}
   if(need.length){
     const what=need.length<40?`Updating ${need.length} part${need.length===1?"":"s"} of the timetable`:"Downloading the timetable";note(what+"…");
     const groups=[];for(const k of ["pbase","pac"])if(need.includes(k))groups.push([k]);
     const rest=need.filter(k=>k.startsWith("p:"));for(let i=0;i<rest.length;i+=8)groups.push(rest.slice(i,i+8));
-    const one=async g=>{for(let t=0;;t++){try{return await rpc("echo_packs_get",{keys:g},60000);}catch(e){if(t>=3)throw e;await new Promise(r=>setTimeout(r,2000*(t+1)));}}};
     /* a first visit can show the map once the base, the aircraft and the first division are in */
     const firstVisit=!Object.keys(have).length&&typeof onPartial==="function";let sent=false;
     const tryPartial=()=>{if(sent||!firstVisit||!parts.pbase||!parts.pac)return;
-      const dv=(parts.pbase.divs||[])[0],upto=dv?dv.first+dv.count:0;if(!upto)return;
-      const ks=[];for(const k of all){if(!k.startsWith("p:"))continue;const a=+k.slice(2);if(a>=upto)break;if(!parts[k]||have[k]!==meta[k])return;ks.push(k);}
+      const dv=(parts.pbase.divs||[]).find(d=>!LOADDIVS||LOADDIVS.has(d.code)),lo=dv?dv.first:0,upto=dv?dv.first+dv.count:0;if(!upto)return;
+      const ks=[];for(const k of use){if(!k.startsWith("p:"))continue;const a=+k.slice(2);if(a<lo)continue;if(a>=upto)break;if(!parts[k]||have[k]!==meta[k])return;ks.push(k);}
       sent=true;try{onPartial(assembleQ(parts,ks));}catch(_){}};
     /* each piece is saved as soon as it arrives (one save at a time), so a tab closed early keeps what it got */
     let next=0,done=0,failed=null,saveQ=Promise.resolve();const got=[];
@@ -1551,11 +1587,11 @@ async function loadDataQ(note,onPartial){
     if(failed){await saveQ;if(saved)return {D:assembleQ(saved.parts,saved.keys),src:"saved copy"};throw failed;}
     const gone=Object.keys(parts).filter(k=>!(k in meta));for(const k of gone){delete parts[k];delete have[k];}
     saveQ.then(()=>savePiecesQ(full?[]:Object.keys(parts).filter(k=>!need.includes(k)),gone,have,parts,all));
-    return {D:assembleQ(parts,all),src:"Supabase"};
+    return {D:assembleQ(parts,use),src:"Supabase"};
   }
   const gone=Object.keys(parts).filter(k=>!(k in meta));for(const k of gone){delete parts[k];delete have[k];}
   if(gone.length||!full)savePiecesQ(full?[]:Object.keys(parts),gone,have,parts,all);
-  return {D:assembleQ(parts,all),src:"Supabase"};
+  return {D:assembleQ(parts,use),src:"Supabase"};
 }
 /* the rest of the timetable has arrived after a first visit showed the map early: everything worked
    out from the routes is worked out again (the first division's routes keep their numbers, so a plane
@@ -1563,7 +1599,7 @@ async function loadDataQ(note,onPartial){
 let PARTIAL=false;
 function swapData(full){
   if(!full||!full.rot)return;
-  D=full;indexData();
+  D=full;indexData();try{applyOverrides();}catch(_){}   // fixes and unpicked divisions apply to the whole timetable too
   try{C.setWind(WINDC);}catch(_){}for(const j of GJ)try{C.setGround(j);}catch(_){}
   if(worker){const WD={v:D.v,id:D.id,captured:D.captured,news:D.news,ap:D.ap,tz:D.tz,rot:D.rot,airlines:D.airlines.map(a=>({hidden:!!a.hidden}))};
     worker.postMessage({data:WD,rw:RWD,now:nowMin(),wind:WINDC});for(const j of GJ)worker.postMessage({ground:j});D.rot=null;}
@@ -1577,7 +1613,9 @@ let RWD=null,D=null,C=null,AP={},AL=[],ROT=[],MODELS=[],ACL=[],SRC="";
 const DIV_ORDER=["kyra","aegis","elysium","proxima","rhea","vilis","aura","elion","eos","uzuri"];   /* "proxima" is Echo Lior: the code stayed when it was renamed, so old links still work */
 let DIVS_SORTED=null,DIVS_SRC=null;
 const DIVS=()=>{if(!(D&&D.divs))return [{code:"kyra",name:"Echo Kyra",color:"#7D34FF",first:0,count:AL.length,captured:D&&D.captured,missing:[]}];
-  if(DIVS_SRC!==D.divs){const r=c=>{const k=DIV_ORDER.indexOf(c);return k<0?99:k;};DIVS_SRC=D.divs;DIVS_SORTED=D.divs.map((d,i)=>[d,i]).sort((x,y)=>r(x[0].code)-r(y[0].code)||x[1]-y[1]).map(x=>x[0]);}
+  if(DIVS_SRC!==D.divs){const r=c=>{const k=DIV_ORDER.indexOf(c);return k<0?99:k;};DIVS_SRC=D.divs;
+    let ds=D.divs;if(LOADDIVS){const f=ds.filter(d=>LOADDIVS.has(d.code));if(f.length)ds=f;}   // only the divisions picked on the start screen
+    DIVS_SORTED=ds.map((d,i)=>[d,i]).sort((x,y)=>r(x[0].code)-r(y[0].code)||x[1]-y[1]).map(x=>x[0]);}
   return DIVS_SORTED;};
 const divOf=ai=>{const ds=DIVS();for(const d of ds)if(ai>=d.first&&ai<d.first+d.count)return d;return ds[0];};
 const divShort=d=>d.name.replace(/^Echo /,"");
@@ -1642,9 +1680,69 @@ const FC=fs=>({type:"FeatureCollection",features:fs});
 const PT=(lo,la,p)=>({type:"Feature",properties:p||{},geometry:{type:"Point",coordinates:[lo,la]}});
 const LN=(co,p)=>({type:"Feature",properties:p||{},geometry:{type:"LineString",coordinates:co}});
 if(!window.maplibregl){const t=$("loadtxt");if(t)t.textContent="The map couldn't load. Check your connection, then reload the page.";throw new Error("MapLibre didn't load");}
+/* ---------- start options ----------
+   Picked on a small screen before the timetable loads (the first visit, or Settings → Start options):
+   which divisions to load, Lite or Full, and how much 3D to draw. Kept in this browser (echo_start).
+   Lite: a sharper-but-cheaper map (one pixel per pixel), no trails, planes moved half as often, the
+   made-up airport layouts instead of the real ones, and the lightest 3D. Auto picks Lite on slow devices. */
+const OPT_KEY="echo_start";
+const OPT={mode:"auto",divs:null,d3:"normal",ask:true};
+(()=>{try{const v=JSON.parse(localStorage.getItem(OPT_KEY)||"null");if(v&&typeof v==="object")Object.assign(OPT,v);}catch(_){}})();
+const SO_DIVS=[["kyra","Kyra","#7D34FF"],["aegis","Aegis","#FF456A"],["elysium","Elysium","#E76FFF"],["proxima","Lior","#8DFCFC"],["rhea","Rhea","#5EFF94"],
+  ["vilis","Vilis","#FF7B3E"],["aura","Aura","#EBA09D"],["elion","Elion","#7F9FF2"],["eos","Eos","#FDECD8"],["uzuri","Uzuri","#FAE246"]];
+function glName(){try{const c=document.createElement("canvas"),g=c.getContext("webgl")||c.getContext("experimental-webgl");if(!g)return "";
+  const e=g.getExtension("WEBGL_debug_renderer_info");return String(e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER)||"");}catch(_){return "";}}
+let AUTOL=null;
+function autoLite(){if(AUTOL)return AUTOL;let s=0;const why=[],nv=navigator;
+  if(nv.connection&&nv.connection.saveData){s+=2;why.push("data saver is on");}
+  if(nv.deviceMemory&&nv.deviceMemory<=4){s+=nv.deviceMemory<=2?2:1;why.push(`${nv.deviceMemory} GB of memory`);}
+  if(nv.hardwareConcurrency&&nv.hardwareConcurrency<=4){s+=1;why.push(`${nv.hardwareConcurrency} processor cores`);}
+  const r=glName();if(/swiftshader|llvmpipe|software|basic render|mali-[4t]|adreno \(tm\) [2-4]\d\d\b|powervr|gma|intel\(r\) hd graphics( [2-5]\d{3})?\s*$/i.test(r)){s+=2;why.push("basic graphics");}
+  if(matchMedia("(pointer:coarse)").matches&&Math.min(screen.width,screen.height)<=400){s+=1;why.push("a small touch screen");}
+  return AUTOL={lite:s>=2,why};}
+let LITE=false,LOADDIVS=null;
+function optApply(){LITE=!EMBED&&(OPT.mode==="lite"||(OPT.mode==="auto"&&autoLite().lite));
+  const ds=Array.isArray(OPT.divs)?OPT.divs.filter(c=>SO_DIVS.some(d=>d[0]===c)):[];
+  LOADDIVS=!EMBED&&ds.length&&ds.length<SO_DIVS.length?new Set(ds):null;
+  document.documentElement.classList.toggle("lite",LITE);}
+optApply();
+const p3cap=()=>Math.min(P3MAX,{light:150,normal:matchMedia("(pointer:coarse)").matches?250:500,max:1500}[LITE?"light":OPT.d3]||500);
+/* the start options box; resolves once Load is pressed. fromSettings: a reload follows */
+function startOptions(fromSettings){return new Promise(res=>{
+  let el=$("sopt");if(!el){el=document.createElement("div");el.id="sopt";document.body.appendChild(el);}
+  const a=autoLite(),sel=new Set(Array.isArray(OPT.divs)&&OPT.divs.length?OPT.divs:SO_DIVS.map(d=>d[0]));let mode=OPT.mode,d3=OPT.d3;
+  const why=()=>mode==="auto"?(a.lite?`Auto picked Lite for this device (${a.why.join(", ")}).`:"Auto picked Full: this device looks quick enough."):mode==="lite"?"Lite: no trails, planes moved half as often, simpler airports and the lightest 3D.":"Full: everything on, the way it looks on a fast computer.";
+  el.innerHTML=`<div class="so-box" role="dialog" aria-modal="true" aria-labelledby="so-h"><h2 id="so-h">Start <em>options</em></h2>
+    <p class="so-sub">Pick what Echo Live loads. Fewer divisions download faster and run smoother.</p>
+    <p class="so-h">Divisions<span><button type="button" id="so-all">All</button><button type="button" id="so-none">None</button></span></p>
+    <div class="so-divs">${SO_DIVS.map(([c,n,col])=>`<label><input type="checkbox" value="${c}"${sel.has(c)?" checked":""}><i style="background:${col}"></i>${n}</label>`).join("")}</div>
+    <p class="so-h">Mode</p>
+    <div class="so-seg" data-k="mode"><button type="button" data-v="auto">Auto<small>picks for this device</small></button><button type="button" data-v="lite">Lite<small>older phones, laptops</small></button><button type="button" data-v="full">Full<small>every detail</small></button></div>
+    <p class="so-why" id="so-why"></p>
+    <p class="so-h">3D detail</p>
+    <div class="so-seg" data-k="d3"><button type="button" data-v="light">Light<small>150 planes, fewer buildings</small></button><button type="button" data-v="normal">Normal<small>500 planes</small></button><button type="button" data-v="max">Max<small>1,500 planes</small></button></div>
+    <label class="so-rem"><input type="checkbox" id="so-rem"${OPT.ask===false||!fromSettings?" checked":""}> Remember on this device and skip this next time</label>
+    <button type="button" class="so-go" id="so-go">${fromSettings?"Save and reload":"Load Echo Live"}</button>
+    <p class="so-note">You can change these any time in Settings → Start options.</p></div>`;
+  const box=el.querySelector(".so-box"),go=$("so-go");
+  const paint=()=>{box.querySelectorAll(".so-seg").forEach(g=>{const v=g.dataset.k==="mode"?mode:d3;g.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===v)));});
+    $("so-why").textContent=why();const n=box.querySelectorAll(".so-divs input:checked").length;go.disabled=!n;
+    go.textContent=!n?"Pick at least one division":fromSettings?"Save and reload":"Load Echo Live";
+    box.querySelector('.so-seg[data-k="d3"]').style.opacity=(mode==="lite"||(mode==="auto"&&a.lite))?.5:1;};
+  box.querySelectorAll(".so-seg button").forEach(b=>b.onclick=()=>{if(b.parentNode.dataset.k==="mode")mode=b.dataset.v;else d3=b.dataset.v;paint();});
+  box.querySelectorAll(".so-divs input").forEach(i=>i.onchange=paint);
+  $("so-all").onclick=()=>{box.querySelectorAll(".so-divs input").forEach(i=>i.checked=true);paint();};
+  $("so-none").onclick=()=>{box.querySelectorAll(".so-divs input").forEach(i=>i.checked=false);paint();};
+  if(fromSettings){el.onclick=e=>{if(e.target===el){el.hidden=true;res(false);}};}
+  go.onclick=()=>{const ds=[...box.querySelectorAll(".so-divs input:checked")].map(i=>i.value);if(!ds.length)return;
+    OPT.mode=mode;OPT.d3=d3;OPT.divs=ds.length===SO_DIVS.length?null:ds;OPT.ask=!$("so-rem").checked;
+    try{localStorage.setItem(OPT_KEY,JSON.stringify(OPT));}catch(_){}
+    if(fromSettings){location.reload();return;}
+    el.hidden=true;optApply();if(typeof paintOpt==="function")paintOpt();if(M&&M.setPixelRatio)try{M.setPixelRatio(LITE?1:(devicePixelRatio||1));}catch(_){}res(true);};
+  el.hidden=false;paint();setTimeout(()=>go.focus(),50);});}
 let M;
 try{
-  M=new maplibregl.Map({container:"map",attributionControl:{compact:true},center:[40,28],zoom:innerWidth<=760?.6:1.6,minZoom:0,maxZoom:16,
+  M=new maplibregl.Map({pixelRatio:LITE?1:undefined,container:"map",attributionControl:{compact:true},center:[40,28],zoom:innerWidth<=760?.6:1.6,minZoom:0,maxZoom:16,
     dragRotate:false,pitchWithRotate:false,touchPitch:false,
     style:{version:8,projection:{type:"globe"},
       sources:{osm:{type:"raster",tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],tileSize:256,maxzoom:9,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}},
@@ -1844,12 +1942,12 @@ function feedView(){
         $("thshow").onclick=()=>{showNetwork(null);if(S.view==="airline")route();};}}
     else{th.dataset.net="";if(h)th.textContent="Traffic heatmap. Zoom in to see the planes.";}}
   const lab=[],tr=[];
-  if(zi>=6){const ok=inView(),si=selIndex(),fi=FLY&&FLY.on?flyIdx():-1;let n=0;if(TRC.size>4000){TRC.clear();C.prune(null);}
+  if(zi>=6){const ok=inView(),si=selIndex(),noTr=LITE,fi=FLY&&FLY.on?flyIdx():-1;let n=0;if(TRC.size>4000){TRC.clear();C.prune(null);}
     for(let i=0;i<S.n&&n<2500;i++){if(P.gr[i]||i===fi||!shown(i)||!ok(P.la[i],P.lo[i]))continue;n++;
       const k=P.ri[i]+":"+P.day[i]+":"+P.seq[i];let t=TRC.get(k);
       if(!t){const l=C.legAt(P.ri[i],P.day[i],P.seq[i]);if(!l)continue;const m=acName(l.r.ac);t={l,d:l.dur,fn:AL[P.ai[i]].code+l.fn,ty:ICAO[m]||""};TRC.set(k,t);}
       if(zi>=7&&lab.length<500&&i!==si)lab.push(PT(P.lo[i],P.la[i],{t:zi>=9&&t.ty?`${t.fn} · ${t.ty}`:t.fn}));
-      const f1=P.f[i],f0=Math.max(0,f1-TRAILMIN[zi]/t.d);if(f1-f0<.002)continue;
+      if(noTr)continue;const f1=P.f[i],f0=Math.max(0,f1-TRAILMIN[zi]/t.d);if(f1-f0<.002)continue;
       const pts=[];let prev=null;for(let q=0;q<=6;q++){let [la,lo]=C.posAt(t.l,t.l.t+(f0+(f1-f0)*q/6)*t.d);if(prev!=null){while(lo-prev>180)lo-=360;while(lo-prev<-180)lo+=360;}prev=lo;pts.push([lo,la]);}
       const c=colOf(i);for(let q=0;q<6;q++)tr.push(LN([pts[q],pts[q+1]],{c,o:.08+.5*q/6,w:1+q*.35}));}}
   M.getSource("labels").setData(FC(lab));M.getSource("trail").setData(FC(tr));
@@ -2477,7 +2575,7 @@ function route(){
   if(p[0]==="new"){renderNew();return;}
   if(p[0]==="divs"){renderDivs();return;}
   if(p[0]==="tv"){openTV((p[1]||"").toUpperCase());return;}
-  if(p[0]==="top"){renderTop(p[1]!=null?+p[1]:null);return;}
+  if(p[0]==="top"){if(p[1]==="d")renderTop(null,p[2]);else renderTop(p[1]!=null?+p[1]:null);return;}
   if(p[0]==="near"){renderNear();return;}
   if(p[0]==="between"){renderBetween(p[1],p[2]);return;}
   if(p[0]==="fleet"){renderFleet();return;}
@@ -2554,6 +2652,7 @@ const rwyName=t=>/^\d[LRC]?$/.test(t)?"0"+t:t;
 function rwyText(code){const u=C.rwyUse(code);if(!u||!u.d.length)return "";
   return `Taking off ${u.d.map(rwyName).join(", ")} · Landing ${u.a.map(rwyName).join(", ")}${u.w?` · Wind ${String(u.w[0]).padStart(3,"0")}° at ${u.w[1]} kt`:""}`;}
 function wantGround(codes){
+  if(LITE)return;   // Lite keeps the laid-out stands: the real layouts are many small downloads
   if(!GIDX){GPEND.push(...codes);if(!GIDXP)GIDXP=fetch("ground/index.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).then(j=>{GIDX=new Set(j?j.ap:[]);GNB=(j&&j.nb)||48;feedGround();const q=GPEND.splice(0);if(q.length)wantGround(q);}).catch(()=>{GIDX=new Set();});return;}
   for(const c of codes){if(!GIDX.has(c))continue;const b=C.hashStr(c)%GNB;if(GLOAD.has(b))continue;
     GLOAD.set(b,fetch(`ground/g${String(b).padStart(2,"0")}.json`).then(r=>r.ok?r.json():null).then(j=>{if(!j)return;
@@ -3040,7 +3139,7 @@ function apply3D(){
     if(E.bld&&!M.getLayer("bld3d"))M.addLayer({id:"bld3d",type:"fill-extrusion",source:"omt","source-layer":"building",minzoom:13,
       paint:{"fill-extrusion-color":S.ly.light?"#d3cfdb":"#4b4559","fill-extrusion-height":["coalesce",["get","render_height"],8],"fill-extrusion-base":["coalesce",["get","render_min_height"],0],
         "fill-extrusion-opacity":["interpolate",["linear"],["zoom"],13,0,13.6,.9]}},M.getLayer("aps")?"aps":undefined);
-    if(M.getLayer("bld3d"))M.setLayoutProperty("bld3d","visibility",E.bld?"visible":"none");
+    if(M.getLayer("bld3d")){M.setLayoutProperty("bld3d","visibility",E.bld?"visible":"none");try{M.setLayerZoomRange("bld3d",LITE||OPT.d3==="light"?14.5:13,24);}catch(_){}}
   }catch(e){console.warn("3D map",e);}
   /* tilting and turning the map, and a compass to put it back */
   const flying=typeof FLY!=="undefined"&&FLY.on;
@@ -3119,7 +3218,7 @@ function pl3dPick(){
   for(let i=0;i<S.n;i++){if(i===fi||!shown(i))continue;const la=P.la[i];if(la<s||la>n)continue;let d=P.lo[i]-c.lng;d-=Math.round(d/360)*360;
     if(Math.abs(d)*cl>span*1.2)continue;if(e-w<360){let x=P.lo[i];while(x<w)x+=360;while(x>w+360)x-=360;if(x>e+1)continue;}
     out.push([(la-c.lat)**2+(d*cl)**2,i]);}
-  out.sort((a,b)=>a[0]-b[0]);return out.slice(0,P3MAX).map(x=>x[1]);}
+  out.sort((a,b)=>a[0]-b[0]);return out.slice(0,p3cap()).map(x=>x[1]);}
 function pl3dLayer(){
   const T=P3.T;
   return {id:"pl3d",type:"custom",renderingMode:"3d",
@@ -3390,6 +3489,12 @@ function syncLayers(){
   pushAcct();
 }
 (()=>{if(EMBED)return;try{const v=JSON.parse(localStorage.getItem("echo_layers")||"null");if(v)Object.assign(S.ly,v);}catch(_){}})();
+/* Settings → Start options: what this visit loaded, and a way back to the start screen */
+function paintOpt(){const e=$("ly-opt");if(!e)return;const au=autoLite();
+  const md=OPT.mode==="auto"?`Auto, ${au.lite?"Lite":"Full"} on this device`:OPT.mode==="lite"?"Lite":"Full";
+  const dv=LOADDIVS?SO_DIVS.filter(d=>LOADDIVS.has(d[0])).map(d=>d[1]).join(", "):"all ten divisions";
+  e.textContent=`${md} · ${dv} · 3D ${LITE?"light":OPT.d3}`;}
+if($("ly-opt-b"))$("ly-opt-b").onclick=()=>startOptions(true);paintOpt();
 document.querySelectorAll("[data-ly]").forEach(b=>b.onchange=()=>{S.ly[b.dataset.ly]=b.checked;syncLayers();if(b.dataset.ly==="rain")setRain(b.checked);if(b.dataset.ly==="clouds")setClouds(b.checked);if(b.dataset.ly==="ground"&&S.view==="airport")route();if(b.dataset.ly==="light")applyTheme();if(b.dataset.ly==="dis")disMap();redraw();});
 document.querySelectorAll("[data-ts]").forEach(b=>b.onclick=()=>{S.ly.ts=b.dataset.ts;syncLayers();});
 applyTextSize();
@@ -3453,14 +3558,16 @@ dayChips();
 /* ---------- leaderboards ---------- */
 const pop=m=>{let c=0;for(;m;m&=m-1)c++;return c;};
 const legDur=(r,seq)=>seq===0?r.dur:seq===1?r.cdur:seq===2?(r.cidur||r.cdur):(r.idur||r.dur);
-function renderTop(scope){
+function renderTop(scope,dcode){
   S.view="top";const one=scope!=null&&AL[scope]?scope:null,{c}=counts();
+  /* All of Echo, or one division (the chips at the top) */
+  const dv=one==null&&dcode?DIVS().find(d=>d.code===dcode)||null:null,inD=i=>!dv||(i>=dv.first&&i<dv.first+dv.count);
   const routes=new Map(),aps=new Map();
-  ROT.forEach(r=>{if(one!=null&&r.ai!==one)return;const d=pop(r.dm);
+  ROT.forEach(r=>{if(one!=null&&r.ai!==one)return;if(!inD(r.ai)||(AL[r.ai]&&AL[r.ai].hidden))return;const d=pop(r.dm);
     const addR=(a,b)=>{const k=a<b?a+"|"+b:b+"|"+a;let x=routes.get(k);if(!x){x={a:a<b?a:b,b:a<b?b:a,n:0,al:new Set()};routes.set(k,x);}x.n+=2*d;x.al.add(r.ai);};
     const addA=(a,n)=>aps.set(a,(aps.get(a)||0)+n);
     addR(r.A,r.B);addA(r.A,d);addA(r.B,d);if(r.C){addR(r.B,r.C);addA(r.B,d);addA(r.C,d);}});
-  const longNow=[];if(S.P)for(let i=0;i<S.n;i++){if(S.P.gr[i]||(one!=null&&S.P.ai[i]!==one))continue;longNow.push([legDur(ROT[S.P.ri[i]],S.P.seq[i]),i]);}
+  const longNow=[];if(S.P)for(let i=0;i<S.n;i++){if(S.P.gr[i]||(one!=null&&S.P.ai[i]!==one)||!inD(S.P.ai[i])||!shown(i))continue;longNow.push([legDur(ROT[S.P.ri[i]],S.P.seq[i]),i]);}
   longNow.sort((x,y)=>y[0]-x[0]);
   const rl=[...routes.values()],busy=[...rl].sort((x,y)=>y.n-x.n).slice(0,10),far=[...rl].map(x=>Object.assign(x,{km:C.km(x.a,x.b)})).sort((x,y)=>y.km-x.km).slice(0,10);
   const apl=[...aps].sort((x,y)=>y[1]-x[1]).slice(0,10);
@@ -3469,9 +3576,10 @@ function renderTop(scope){
   const alRank=(arr,val)=>ol(arr.map(i=>li("#/airline/"+i,`${swatch(i)} ${esc(AL[i].name)}`,"",val(i))));
   let html=`<button type="button" class="back" id="bk">‹ All airlines</button>
   <div class="bar"><h2>Leaderboards</h2></div>
+  ${one==null?`<div class="dvs" role="group" aria-label="Rank within"><button type="button" class="dv" data-tdv="" aria-pressed="${!dv}">All of Echo</button>${DIVS().map(d=>`<button type="button" class="dv" data-tdv="${d.code}" aria-pressed="${dv===d}">${divDot(d)}${esc(divShort(d))}</button>`).join("")}</div>`:""}
   <div class="acts" style="padding-top:0"><label class="pick">Ranking <select id="tsc"><option value="">All of Echo</option>${DIVS().map(d=>`<optgroup label="${esc(d.name)}">${AL.map((a,i)=>[a.name,i]).filter(([,i])=>i>=d.first&&i<d.first+d.count).sort((x,y)=>x[0].localeCompare(y[0])).map(([n,i])=>`<option value="${i}"${i===one?" selected":""}>${esc(n)}</option>`).join("")}</optgroup>`).join("")}</select></label></div>`;
   if(one==null){
-    const order=AL.map((a,i)=>i).filter(i=>!AL[i].hidden);
+    const order=AL.map((a,i)=>i).filter(i=>!AL[i].hidden&&inD(i));
     html+=`<h3>Biggest fleets</h3>${alRank([...order].sort((x,y)=>(AL[y].aircraft||0)-(AL[x].aircraft||0)).slice(0,10),i=>fmtN(AL[i].aircraft)+" aircraft")}
     <h3>Most flights in the air now</h3>${alRank([...order].sort((x,y)=>c[y]-c[x]).slice(0,10),i=>fmtN(c[i]))}`;
   }else html+=`<p class="note">${esc(AL[one].name)}: ${fmtN(c[one])} in the air now, ${fmtN(AL[one].aircraft)} aircraft.</p>`;
@@ -3482,6 +3590,7 @@ function renderTop(scope){
   <p class="note">Weekly counts are both directions, from the timetable. "In the air" follows the time slider.</p>`;
   body.innerHTML=html;
   $("bk").onclick=()=>go("#/");$("tsc").onchange=e=>go(e.target.value===""?"#/top":"#/top/"+e.target.value);
+  body.querySelectorAll("[data-tdv]").forEach(b=>b.onclick=()=>go(b.dataset.tdv?"#/top/d/"+b.dataset.tdv:"#/top"));
   body.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   sheet("open");
 }
@@ -4167,8 +4276,9 @@ let SETS={},FEATLEGS=[];
 async function loadSite(){try{SETS=(await rpc("echo_site_get",{},6000))||{};}catch(_){SETS={};}}
 function applyOverrides(){
   const o=SETS.overrides||{};
-  AL.forEach(a=>{if(!a._orig)a._orig={name:a.name,color:a.color,eu:a.eu};const x=(a.uid&&o[a.uid])||{};
-    a.name=x.name||a._orig.name;a.color=x.color||a._orig.color;a.eu=x.eu||a._orig.eu;a.hidden=!!x.hidden;a.mc=mapColor(a.color);});
+  const off=new Set();if(LOADDIVS&&D&&D.divs)for(const d of D.divs)if(!LOADDIVS.has(d.code))for(let i=d.first;i<d.first+d.count;i++)off.add(i);   // divisions not picked: off the map and lists
+  AL.forEach((a,i)=>{if(!a._orig)a._orig={name:a.name,color:a.color,eu:a.eu};const x=(a.uid&&o[a.uid])||{};
+    a.name=x.name||a._orig.name;a.color=x.color||a._orig.color;a.eu=x.eu||a._orig.eu;a.hidden=!!x.hidden||off.has(i);a.mc=mapColor(a.color);});
 }
 function paintAnn(){
   const a=SETS.announce,e=$("ann");if(!e)return;let gone="";try{gone=localStorage.getItem("echo_ann_x")||"";}catch(_){}
@@ -4415,6 +4525,7 @@ function pulse(){
   tick++;const z=MREADY?ZL():3;
   /* zoomed out, planes move about a pixel a minute, so they are moved on less often */
   if(z<=3&&tick%3&&!S.sel)return;
+  if(LITE&&tick%2&&!S.sel&&!(FLY&&FLY.on))return;   // Lite: every 8 s
   worker.postMessage({now:nowMin()});
 }
 function sendNow(){if(worker)worker.postMessage({now:nowMin()});}
@@ -4440,11 +4551,17 @@ function indexData(){
   APLIST=[...used].filter(c=>AP[c]).sort((a,b)=>(AP[a].hub?1:0)-(AP[b].hub?1:0));
   {const fd=x=>new Date(x+"T12:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"long"}),ds=DIVS(),miss=ds.flatMap(d=>d.missing||[]);
    const one=new Set(ds.map(d=>d.captured||D.captured)).size===1;
-   $("foot").textContent=`${one?`All ${ds.length} divisions captured ${fd(ds[0].captured||D.captured)}`:ds.map(d=>`${d.name} captured ${fd(d.captured||D.captured)}`).join(", ")}; loaded from ${SRC}. Positions are worked out from the schedule.${miss.length?` No flights in the capture: ${miss.join(", ")}.`:""}`;
+   $("foot").textContent=`${LOADDIVS?`${ds.length} of ${D.divs.length} divisions loaded (pick more in Settings → Start options). `:""}${one?`${LOADDIVS?(ds.length===1?"Captured":"All captured"):`All ${ds.length} divisions captured`} ${fd(ds[0].captured||D.captured)}`:ds.map(d=>`${d.name} captured ${fd(d.captured||D.captured)}`).join(", ")}; loaded from ${SRC}. Positions are worked out from the schedule.${miss.length?` No flights in the capture: ${miss.join(", ")}.`:""}`;
   }
 }
 async function start(){
-  const note=t=>{if(PARTIAL&&window.__noteRest){window.__noteRest(t);return;}const l=$("loadtxt");if(l)l.textContent=t;};
+  /* the percentage only ever goes up: if the quick download fails part-way and the backup source takes
+     over, its progress carries on from where the first one got to instead of starting again at 1% */
+  let shown=0,from=null;
+  const pct=t=>{const m=/^(.*?)(\d+)%$/.exec(t);if(!m)return shown&&/^(Downloading|Loading)/.test(t)?t.replace(/…?$/,`… ${shown}%`):t;
+    let p=+m[2];if(from!==null)p=Math.round(from+(100-from)*p/100);p=Math.max(p,shown);shown=p;return m[1]+p+"%";};
+  const note=t=>{t=pct(t);if(PARTIAL&&window.__noteRest){window.__noteRest(t);return;}const l=$("loadtxt");if(l)l.textContent=t;};
+  if(!EMBED&&OPT.ask!==false)await startOptions(false);
   let got;
   const rwP=fetch("runways.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).catch(()=>null);   // without it planes simply take off from the airport's point
   let restP=null;
@@ -4455,7 +4572,7 @@ async function start(){
     got=await Promise.race([restP,earlyP]);
     if(!got.partial)restP=null;
   }catch(e){
-    console.info("[Echo Live] slim timetable:",e&&e.message);restP=null;
+    console.info("[Echo Live] slim timetable:",e&&e.message);restP=null;from=shown;
     try{got=await loadData(note);}
     catch(e2){note("The timetables didn't load. Check your connection and reload the page.");$("count").textContent="Timetables not loaded.";return;}}
   RWD=await rwP;D=got.D;SRC=got.src;
@@ -4483,7 +4600,10 @@ async function start(){
   }
   if(restP){PARTIAL=true;const p=$("partial");if(p)p.hidden=false;
     const note2=t=>{const e=$("partial");if(e)e.textContent=t.replace(/^Downloading the timetable/,"Loading the rest of the timetable");};
-    restP.then(r=>{if(r&&r.D&&!r.partial)swapData(r.D);}).catch(()=>{const e=$("partial");if(e)e.textContent="Part of the timetable didn't load. Reload to try again.";});
+    /* if the quick download stops part-way, the rest comes the old way, its progress carrying on from where it got to */
+    restP.then(r=>{if(r&&r.D&&!r.partial)swapData(r.D);}).catch(async()=>{from=shown;
+      try{const r=await loadData(note);if(r&&r.D)swapData(r.D);else throw 0;}
+      catch(_){const e=$("partial");if(e)e.textContent="Part of the timetable didn't load. Reload to try again.";}});
     window.__noteRest=note2;}
   loadUsual();setInterval(loadUsual,6*36e5);
   setInterval(pulse,4000);setInterval(disMap,30000);setTimeout(disMap,8000);
