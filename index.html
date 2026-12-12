@@ -272,6 +272,7 @@ figure.hourc .hb:hover path{opacity:1}
 #lybtn{border:1px solid #3a3841;background:var(--glass);color:var(--ink);border-radius:999px;padding:8px 14px;font:700 11.5px var(--ui);letter-spacing:.08em;text-transform:uppercase;box-shadow:0 6px 18px rgba(0,0,0,.4)}
 #lybtn[aria-expanded="true"]{background:#1c1a21;border-color:var(--kyra)}
 #layers{width:290px;background:var(--paper);border:1px solid var(--rule);border-radius:10px;padding:10px 14px 8px;box-shadow:0 10px 28px rgba(0,0,0,.55)}
+#layers{max-height:calc(100vh - 200px);max-height:calc(100dvh - 200px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:#3a3841 transparent}   /* Settings scrolls inside itself when it is taller than the screen */
 #layers .seg{box-shadow:none;background:var(--paper2);margin:4px 0 8px;display:inline-flex}
 /* Settings → Text size: the panel's text and the pop-up boxes grow or shrink together (layout follows) */
 #panel .head,#body,#panel .foot,#pop,#layers,#cam,#auth .authbox{zoom:var(--tz,1)}
@@ -476,6 +477,7 @@ a.btn.eu{display:inline-flex;align-items:center}a.btn.prim{color:var(--on-accent
   .foot{display:none}
   #hud{bottom:calc(146px + env(safe-area-inset-bottom));right:10px;left:10px;align-items:stretch}
   #timebar,#layers{width:auto}
+  #layers{max-height:calc(100vh - 300px - env(safe-area-inset-bottom));max-height:calc(100dvh - 300px - env(safe-area-inset-bottom))}
   #lybtn{align-self:flex-end}
   .tv-cols,.tv-row{grid-template-columns:5fr 7fr 12fr 8fr}
   #panel.open~#hud,#panel.full~#hud{display:none}
